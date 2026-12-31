@@ -1,5 +1,5 @@
 -- 핏콕(FitKok) 테이블 생성 스크립트
--- 기준: ERD 설계서 0.2 (msa5-fitkok-v1-docs/docs/04-database-erd-design.html)
+-- 기준: ERD 설계서 0.4 (msa5-fitkok-v1-docs/docs/04-database-erd-design.html)
 -- MySQL 8.0.16 이상 (CHECK 제약 사용). 실행하면 기존 테이블과 데이터를 지우고 다시 만듭니다.
 -- users와 stores는 서로를 참조하므로 users의 직영점 외래키는 stores 생성 후에 추가합니다.
 
@@ -11,6 +11,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 
 DROP TABLE IF EXISTS `inquiries`;
 DROP TABLE IF EXISTS `reviews`;
+DROP TABLE IF EXISTS `payment_item`;
 DROP TABLE IF EXISTS `payments`;
 DROP TABLE IF EXISTS `order_item`;
 DROP TABLE IF EXISTS `orders`;
@@ -22,9 +23,6 @@ DROP TABLE IF EXISTS `carts_item`;
 DROP TABLE IF EXISTS `carts`;
 DROP TABLE IF EXISTS `supply_requests`;
 DROP TABLE IF EXISTS `store_menu_soldouts`;
-DROP TABLE IF EXISTS `store_stocks`;
-DROP TABLE IF EXISTS `menu_ingredients`;
-DROP TABLE IF EXISTS `ingredients`;
 DROP TABLE IF EXISTS `menu_disease_tags`;
 DROP TABLE IF EXISTS `disease_tags`;
 DROP TABLE IF EXISTS `menus`;
@@ -130,41 +128,8 @@ CREATE TABLE `menu_disease_tags` (
 ) DEFAULT CHARSET = utf8mb4;
 
 -- =========================================================
--- 재료·재고
+-- 품절·재료 요청
 -- =========================================================
-CREATE TABLE `ingredients` (
-	`ingredient_id`			BIGINT			NOT NULL	AUTO_INCREMENT	COMMENT '재료 번호',
-	`name`					VARCHAR(100)	NOT NULL	COMMENT '재료명',
-	`unit`					VARCHAR(10)		NOT NULL	COMMENT 'kg, 개 등',
-	`is_active`				BOOLEAN			NOT NULL	DEFAULT TRUE	COMMENT '사용 여부',
-	`created_at`			DATETIME		NOT NULL	DEFAULT CURRENT_TIMESTAMP,
-	`updated_at`			DATETIME		NOT NULL	DEFAULT CURRENT_TIMESTAMP,
-	`deleted_at`			DATETIME		NULL,
-	PRIMARY KEY (`ingredient_id`),
-	UNIQUE KEY `uk_ingredients_name` (`name`)
-) DEFAULT CHARSET = utf8mb4;
-
-CREATE TABLE `menu_ingredients` (
-	`menu_id`				BIGINT			NOT NULL,
-	`ingredient_id`			BIGINT			NOT NULL,
-	`amount`				DECIMAL(10,3)	NOT NULL	COMMENT '1인분 사용량(재료의 단위)',
-	PRIMARY KEY (`menu_id`, `ingredient_id`),
-	CONSTRAINT `ck_menu_ingredients_amount`		CHECK (`amount` > 0),
-	CONSTRAINT `fk_menu_ingredients_menu`		FOREIGN KEY (`menu_id`)			REFERENCES `menus` (`menu_id`),
-	CONSTRAINT `fk_menu_ingredients_ingredient`	FOREIGN KEY (`ingredient_id`)	REFERENCES `ingredients` (`ingredient_id`)
-) DEFAULT CHARSET = utf8mb4;
-
-CREATE TABLE `store_stocks` (
-	`store_id`				BIGINT			NOT NULL,
-	`ingredient_id`			BIGINT			NOT NULL,
-	`quantity`				DECIMAL(12,3)	NOT NULL	COMMENT '현재 재고량',
-	`updated_at`			DATETIME		NOT NULL	DEFAULT CURRENT_TIMESTAMP,
-	PRIMARY KEY (`store_id`, `ingredient_id`),
-	CONSTRAINT `ck_store_stocks_quantity`	CHECK (`quantity` >= 0),
-	CONSTRAINT `fk_store_stocks_store`		FOREIGN KEY (`store_id`)		REFERENCES `stores` (`store_id`),
-	CONSTRAINT `fk_store_stocks_ingredient`	FOREIGN KEY (`ingredient_id`)	REFERENCES `ingredients` (`ingredient_id`)
-) DEFAULT CHARSET = utf8mb4;
-
 CREATE TABLE `store_menu_soldouts` (
 	`store_id`				BIGINT			NOT NULL,
 	`menu_id`				BIGINT			NOT NULL,
@@ -242,10 +207,8 @@ CREATE TABLE `subscription_schedules` (
 	`subscription_id`		BIGINT			NOT NULL	COMMENT '정기배송',
 	`day_of_week`			TINYINT			NOT NULL	COMMENT '1 월 ~ 7 일',
 	`meal_type`				VARCHAR(10)		NOT NULL	COMMENT '아침, 점심, 저녁',
-	`effective_from`		DATE			NOT NULL	COMMENT '적용 시작일',
-	`effective_to`			DATE			NULL		COMMENT '적용 종료일. 비어 있으면 계속 적용',
 	PRIMARY KEY (`schedule_id`),
-	UNIQUE KEY `uk_schedules_day_meal` (`subscription_id`, `day_of_week`, `meal_type`, `effective_from`),
+	UNIQUE KEY `uk_schedules_day_meal` (`subscription_id`, `day_of_week`, `meal_type`),
 	CONSTRAINT `ck_schedules_day_of_week`	CHECK (`day_of_week` BETWEEN 1 AND 7),
 	CONSTRAINT `fk_schedules_subscription`	FOREIGN KEY (`subscription_id`)	REFERENCES `subscriptions` (`subscription_id`)
 ) DEFAULT CHARSET = utf8mb4;
@@ -261,11 +224,12 @@ CREATE TABLE `subscription_schedule_items` (
 ) DEFAULT CHARSET = utf8mb4;
 
 CREATE TABLE `subscription_skips` (
-	`schedule_id`			BIGINT			NOT NULL,
+	`subscription_id`		BIGINT			NOT NULL	COMMENT '정기배송',
 	`skip_date`				DATE			NOT NULL	COMMENT '건너뛸 배송일',
+	`meal_type`				VARCHAR(10)		NOT NULL	COMMENT '아침, 점심, 저녁',
 	`created_at`			DATETIME		NOT NULL	DEFAULT CURRENT_TIMESTAMP	COMMENT '신청 일시',
-	PRIMARY KEY (`schedule_id`, `skip_date`),
-	CONSTRAINT `fk_skips_schedule`	FOREIGN KEY (`schedule_id`)	REFERENCES `subscription_schedules` (`schedule_id`) ON DELETE CASCADE
+	PRIMARY KEY (`subscription_id`, `skip_date`, `meal_type`),
+	CONSTRAINT `fk_skips_subscription`	FOREIGN KEY (`subscription_id`)	REFERENCES `subscriptions` (`subscription_id`)
 ) DEFAULT CHARSET = utf8mb4;
 
 -- =========================================================
@@ -332,10 +296,30 @@ CREATE TABLE `payments` (
 	`payment_at`			DATETIME		NOT NULL	DEFAULT CURRENT_TIMESTAMP,
 	`canceled_at`			DATETIME		NULL		COMMENT '마지막 취소 일시',
 	PRIMARY KEY (`payment_id`),
+	UNIQUE KEY `uk_payments_order` (`order_id`),
 	UNIQUE KEY `uk_payments_subscription_week` (`subscription_id`, `week_start_date`),
 	CONSTRAINT `ck_payments_target`			CHECK ((`order_id` IS NULL) <> (`subscription_id` IS NULL)),
+	CONSTRAINT `ck_payments_canceled_price`	CHECK (`canceled_price` BETWEEN 0 AND `payment_price`),
 	CONSTRAINT `fk_payments_order`			FOREIGN KEY (`order_id`)		REFERENCES `orders` (`order_id`),
 	CONSTRAINT `fk_payments_subscription`	FOREIGN KEY (`subscription_id`)	REFERENCES `subscriptions` (`subscription_id`)
+) DEFAULT CHARSET = utf8mb4;
+
+CREATE TABLE `payment_item` (
+	`payment_item_id`		BIGINT			NOT NULL	AUTO_INCREMENT	COMMENT '결제 항목 번호',
+	`payment_id`			BIGINT			NOT NULL	COMMENT '정기배송 주간 결제',
+	`delivery_date`			DATE			NOT NULL	COMMENT '배송일',
+	`meal_type`				VARCHAR(10)		NOT NULL	COMMENT '아침, 점심, 저녁',
+	`menu_id`				BIGINT			NOT NULL	COMMENT '메뉴',
+	`menu_name`				VARCHAR(100)	NOT NULL	COMMENT '결제 당시 메뉴명',
+	`menu_quantity`			INT				NOT NULL	COMMENT '수량',
+	`menu_price`			BIGINT			NOT NULL	COMMENT '결제 당시 1인분 가격',
+	`canceled_at`			DATETIME		NULL		COMMENT '취소 일시. 비어 있으면 배송 대상',
+	PRIMARY KEY (`payment_item_id`),
+	UNIQUE KEY `uk_payment_item_round_menu` (`payment_id`, `delivery_date`, `meal_type`, `menu_id`),
+	KEY `idx_payment_item_round` (`delivery_date`, `meal_type`),
+	CONSTRAINT `ck_payment_item_quantity`	CHECK (`menu_quantity` BETWEEN 1 AND 20),
+	CONSTRAINT `fk_payment_item_payment`	FOREIGN KEY (`payment_id`)	REFERENCES `payments` (`payment_id`),
+	CONSTRAINT `fk_payment_item_menu`		FOREIGN KEY (`menu_id`)		REFERENCES `menus` (`menu_id`)
 ) DEFAULT CHARSET = utf8mb4;
 
 -- =========================================================
