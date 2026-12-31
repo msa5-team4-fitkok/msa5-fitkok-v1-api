@@ -1,5 +1,5 @@
 -- 핏콕(FitKok) 테이블 생성 스크립트
--- 기준: ERD 설계서 0.1 (msa5-fitkok-v1-docs/docs/04-database-erd-design.html)
+-- 기준: ERD 설계서 0.2 (msa5-fitkok-v1-docs/docs/04-database-erd-design.html)
 -- MySQL 8.0.16 이상 (CHECK 제약 사용). 실행하면 기존 테이블과 데이터를 지우고 다시 만듭니다.
 -- users와 stores는 서로를 참조하므로 users의 직영점 외래키는 stores 생성 후에 추가합니다.
 
@@ -106,7 +106,7 @@ CREATE TABLE `menus` (
 	`sugar`					DECIMAL(5,1)	NOT NULL	COMMENT '당류(g)',
 	`protein`				DECIMAL(5,1)	NOT NULL	COMMENT '단백질(g)',
 	`fat`					DECIMAL(5,1)	NOT NULL	COMMENT '지방(g)',
-	`is_sild_out`			BOOLEAN			NOT NULL	COMMENT '본사 품절',
+	`is_sold_out`			BOOLEAN			NOT NULL	COMMENT '본사 품절',
 	`created_at`			DATETIME		NOT NULL	DEFAULT CURRENT_TIMESTAMP,
 	`updated_at`			DATETIME		NOT NULL	DEFAULT CURRENT_TIMESTAMP,
 	`deleted_at`			DATETIME		NULL,
@@ -202,11 +202,11 @@ CREATE TABLE `carts` (
 ) DEFAULT CHARSET = utf8mb4;
 
 CREATE TABLE `carts_item` (
-	`cart_dtail_id`			BIGINT			NOT NULL	AUTO_INCREMENT	COMMENT '항목 번호',
+	`cart_detail_id`			BIGINT			NOT NULL	AUTO_INCREMENT	COMMENT '항목 번호',
 	`menu_id`				BIGINT			NOT NULL	COMMENT '메뉴',
 	`cart_id`				BIGINT			NOT NULL	COMMENT '장바구니',
 	`quantity`				INT				NOT NULL	COMMENT '수량',
-	PRIMARY KEY (`cart_dtail_id`),
+	PRIMARY KEY (`cart_detail_id`),
 	UNIQUE KEY `uk_carts_item_cart_menu` (`cart_id`, `menu_id`),
 	CONSTRAINT `ck_carts_item_quantity`	CHECK (`quantity` BETWEEN 1 AND 20),
 	CONSTRAINT `fk_carts_item_menu`		FOREIGN KEY (`menu_id`)	REFERENCES `menus` (`menu_id`),
@@ -242,8 +242,10 @@ CREATE TABLE `subscription_schedules` (
 	`subscription_id`		BIGINT			NOT NULL	COMMENT '정기배송',
 	`day_of_week`			TINYINT			NOT NULL	COMMENT '1 월 ~ 7 일',
 	`meal_type`				VARCHAR(10)		NOT NULL	COMMENT '아침, 점심, 저녁',
+	`effective_from`		DATE			NOT NULL	COMMENT '적용 시작일',
+	`effective_to`			DATE			NULL		COMMENT '적용 종료일. 비어 있으면 계속 적용',
 	PRIMARY KEY (`schedule_id`),
-	UNIQUE KEY `uk_schedules_day_meal` (`subscription_id`, `day_of_week`, `meal_type`),
+	UNIQUE KEY `uk_schedules_day_meal` (`subscription_id`, `day_of_week`, `meal_type`, `effective_from`),
 	CONSTRAINT `ck_schedules_day_of_week`	CHECK (`day_of_week` BETWEEN 1 AND 7),
 	CONSTRAINT `fk_schedules_subscription`	FOREIGN KEY (`subscription_id`)	REFERENCES `subscriptions` (`subscription_id`)
 ) DEFAULT CHARSET = utf8mb4;
@@ -282,6 +284,8 @@ CREATE TABLE `orders` (
 	`order_addr1`			VARCHAR(50)		NOT NULL	COMMENT '배송 주소',
 	`order_addr2`			VARCHAR(50)		NOT NULL	COMMENT '상세 주소',
 	`order_number`			CHAR(6)			NOT NULL	COMMENT '우편번호',
+	`latitude`				DECIMAL(10,7)	NOT NULL	COMMENT '배송지 위도',
+	`longitude`				DECIMAL(10,7)	NOT NULL	COMMENT '배송지 경도',
 	`phone`					CHAR(13)		NOT NULL	COMMENT '연락처',
 	`request_note`			VARCHAR(200)	NULL		COMMENT '요청 사항',
 	`cancel_reason`			VARCHAR(200)	NULL		COMMENT '취소 사유',
@@ -310,7 +314,7 @@ CREATE TABLE `order_item` (
 	`menu_id`				BIGINT			NOT NULL	COMMENT '메뉴',
 	`menu_name`				VARCHAR(100)	NOT NULL	COMMENT '주문 당시 메뉴명',
 	`menu_quantity`			INT				NOT NULL	COMMENT '수량',
-	`menu_price`			INT				NOT NULL	COMMENT '주문 당시 1인분 가격',
+	`menu_price`			BIGINT			NOT NULL	COMMENT '주문 당시 1인분 가격',
 	PRIMARY KEY (`order_item_id`),
 	CONSTRAINT `fk_order_item_order`	FOREIGN KEY (`order_id`)	REFERENCES `orders` (`order_id`),
 	CONSTRAINT `fk_order_item_menu`		FOREIGN KEY (`menu_id`)		REFERENCES `menus` (`menu_id`)
@@ -321,8 +325,8 @@ CREATE TABLE `payments` (
 	`order_id`				BIGINT			NULL		COMMENT '일반 주문',
 	`subscription_id`		BIGINT			NULL		COMMENT '정기배송 주간 결제',
 	`week_start_date`		DATE			NULL		COMMENT '정기배송 결제 대상 주의 월요일',
-	`payment_price`			INT				NOT NULL	COMMENT '결제 금액',
-	`canceled_price`		INT				NOT NULL	DEFAULT 0	COMMENT '취소한 금액(누계)',
+	`payment_price`			BIGINT			NOT NULL	COMMENT '결제 금액',
+	`canceled_price`		BIGINT			NOT NULL	DEFAULT 0	COMMENT '취소한 금액(누계)',
 	`payment_method`		VARCHAR(20)		NOT NULL	COMMENT '카드, 계좌이체 등',
 	`payment_status`		VARCHAR(20)		NOT NULL	COMMENT '결제완료, 취소',
 	`payment_at`			DATETIME		NOT NULL	DEFAULT CURRENT_TIMESTAMP,
